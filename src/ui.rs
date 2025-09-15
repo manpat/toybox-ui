@@ -26,6 +26,69 @@ pub enum UiPass {
 }
 
 
+pub struct Parameters<'tb> {
+	pub gfx: &'tb mut gfx::System,
+	pub input: &'tb mut input::System,
+	pub bus: &'tb bus::MessageBus,
+
+	pub ui_system: &'tb mut UiSystem,
+}
+
+pub fn build(parameters: Parameters, mut do_ui: impl FnMut(UiContext)) {
+	let Parameters{ gfx, input, ui_system, bus } = parameters;
+
+	let screen_size = gfx.backbuffer_size().to_vec2() * ui_system.global_scale;
+
+	ui_system.widget_tree.reset();
+
+	let root_widget = ui_system.widget_tree.get_mut(WidgetId::ROOT);
+	unsafe {
+		(*root_widget.layout).set_fixed_size(screen_size);
+	}
+
+	// Layout + Input pass
+	// TODO(pat.m): separate input and layout when there's a reason to do so
+	{
+		let mut ui_ctx_impl = UiContextImpl {
+			system: ui_system,
+			input: input,
+			bus: bus.clone(),
+			pass: UiPass::Layout,
+
+			ref_count: 0,
+			rw_lock: 0,
+		};
+
+		do_ui(UiContext::new(&mut ui_ctx_impl));
+
+		ui_ctx_impl.assert_unused();
+	}
+
+	layout::layout_widget_tree(&mut ui_system.widget_tree);
+
+	ui_system.widget_tree.reset();
+
+	// Render pass
+	{
+		let mut ui_ctx_impl = UiContextImpl {
+			system: ui_system,
+			input: input,
+			bus: bus.clone(),
+			pass: UiPass::Render,
+
+			ref_count: 0,
+			rw_lock: 0,
+		};
+
+		do_ui(UiContext::new(&mut ui_ctx_impl));
+
+		ui_ctx_impl.assert_unused();
+	}
+
+	ui_system.painter.finish(gfx, &ui_system.text_rendering, screen_size);
+}
+
+
 struct UiContextImpl {
 	system: *mut UiSystem,
 	input: *mut input::System,
@@ -121,6 +184,14 @@ impl UiContext {
 		result
 	}
 
+	pub fn get_pass(&self) -> UiPass {
+		self.read(|ctx| ctx.pass)
+	}
+
+	pub fn is_input_pass(&self) -> bool { self.get_pass() == UiPass::Layout }
+	pub fn is_layout_pass(&self) -> bool { self.get_pass() == UiPass::Layout }
+	pub fn is_render_pass(&self) -> bool { self.get_pass() == UiPass::Render }
+
 	pub fn message_bus(&self) -> bus::MessageBus {
 		self.read(|ctx| ctx.bus.clone())
 	}
@@ -160,68 +231,6 @@ impl UiContext {
 	}
 }
 
-pub struct Parameters<'tb> {
-	pub gfx: &'tb mut gfx::System,
-	pub input: &'tb mut input::System,
-	pub bus: &'tb bus::MessageBus,
-
-	pub ui_system: &'tb mut UiSystem,
-}
-
-pub fn build(parameters: Parameters, mut do_ui: impl FnMut(UiContext)) {
-	let Parameters{ gfx, input, ui_system, bus } = parameters;
-
-	let screen_size = gfx.backbuffer_size().to_vec2() * ui_system.global_scale;
-
-	ui_system.widget_tree.reset();
-
-	let root_widget = ui_system.widget_tree.get_mut(WidgetId::ROOT);
-	unsafe {
-		(*root_widget.layout).set_fixed_size(screen_size);
-	}
-
-	// Layout pass
-	{
-		let mut ui_ctx_impl = UiContextImpl {
-			system: ui_system,
-			input: input,
-			bus: bus.clone(),
-			pass: UiPass::Layout,
-
-			ref_count: 0,
-			rw_lock: 0,
-		};
-
-		do_ui(UiContext::new(&mut ui_ctx_impl));
-
-		ui_ctx_impl.assert_unused();
-	}
-
-	layout::layout_widget_tree(&mut ui_system.widget_tree);
-
-	ui_system.widget_tree.reset();
-
-	// Render pass
-	{
-		let mut ui_ctx_impl = UiContextImpl {
-			system: ui_system,
-			input: input,
-			bus: bus.clone(),
-			pass: UiPass::Render,
-
-			ref_count: 0,
-			rw_lock: 0,
-		};
-
-		do_ui(UiContext::new(&mut ui_ctx_impl));
-
-		ui_ctx_impl.assert_unused();
-	}
-
-	ui_system.painter.finish(gfx, &ui_system.text_rendering, screen_size);
-}
-
-
 #[derive(Clone)]
 pub struct WidgetRef<'ctx> {
 	pub ctx: UiContext,
@@ -245,7 +254,9 @@ impl WidgetRef<'_> {
 	}
 
 	pub fn with_layout(&self, f: impl FnOnce(&mut WidgetLayout)) {
-		f(unsafe{ &mut *self.layout });
+		if self.ctx.is_layout_pass() {
+			f(unsafe{ &mut *self.layout });
+		}
 	}
 }
 
@@ -387,7 +398,7 @@ impl UiContext {
 		let (is_hot, is_clicked) = self.with_input_system(|input| {
 			let Some(position) = input.mouse_position_pixels() else { return (false, false) };
 			let is_hot = button.rect.contains_point(position * ui_scale);
-			(is_hot, is_hot && input.button_just_up(input::MouseButton::Left))
+			(is_hot, is_hot && input.button_just_down(input::MouseButton::Left))
 		});
 
 		do_contents(button.clone());
@@ -399,7 +410,7 @@ impl UiContext {
 
 		self.end_widget();
 
-		is_clicked
+		is_clicked && self.is_input_pass()
 	}
 
 	pub fn button(&self, text: impl AsRef<str>) -> bool {
