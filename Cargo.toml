@@ -1,0 +1,15 @@
+[package]
+name = "toybox-ui"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+fontdue = "0.8"
+bitflags = "2.6"
+smallvec = { version = "1.15", features = ["const_new"] }
+tracing = "0.1"
+
+
+[dependencies.toybox]
+git = "https://github.com/manpat/toybox-rs.git"
+features = ["tracy"]
