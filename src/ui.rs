@@ -258,6 +258,15 @@ impl WidgetRef<'_> {
 			f(unsafe{ &mut *self.layout });
 		}
 	}
+
+	pub fn is_mouse_over(&self) -> bool {
+		self.ctx.with_ui_system(|system| {
+			match system.input.mouse_position {
+				Some(position) => self.rect.contains_point(position),
+				None => false,
+			}
+		})
+	}
 }
 
 impl UiContext {
@@ -389,28 +398,31 @@ impl UiContext {
 			layout.set_padding(4.0);
 			layout.vertical.set_fixed_size(16.0 + 8.0);
 		});
-		button.draw_rect(Color::magenta());
 
-		let ui_scale = self.with_ui_system(|system| system.global_scale);
+		// TODO(pat.m): button.skin_background_as(SkinItem::Button, widget_interaction_state);
+		button.draw_rect(Color::magenta());
 
 		// TODO(pat.m): hotness should be calculated ahead of time so occlusion can be taken into account
 		// + so we can handle stuff like dragging
-		let (is_hot, is_clicked) = self.with_input_system(|input| {
-			let Some(position) = input.mouse_position_pixels() else { return (false, false) };
-			let is_hot = button.rect.contains_point(position * ui_scale);
-			(is_hot, is_hot && input.button_just_down(input::MouseButton::Left))
-		});
+		let is_hovered = button.is_mouse_over();
 
 		do_contents(button.clone());
 
 		// Hover state
-		if is_hot {
+		// TODO(pat.m): button.skin_foreground_as(SkinItem::Button, widget_interaction_state);
+		if is_hovered {
 			button.draw_rect(Color::grey_a(1.0, 0.12));
 		}
 
 		self.end_widget();
 
-		is_clicked && self.is_input_pass()
+		if self.is_input_pass() && is_hovered {
+			self.with_input_system(|input| {
+				input.button_just_down(input::MouseButton::Left)
+			})
+		} else {
+			false
+		}
 	}
 
 	pub fn button(&self, text: impl AsRef<str>) -> bool {

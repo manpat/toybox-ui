@@ -11,6 +11,7 @@ const FONT_DATA: &[u8] = include_bytes!("../../resource/fonts/Saga 8.ttf");
 
 pub struct UiSystem {
 	pub text_rendering: TextRendering,
+	pub input: InputState,
 	pub painter: UiPainter,
 
 	// Widget state
@@ -35,6 +36,7 @@ impl UiSystem {
 				f_text_shader: gfx.resource_manager.load_fragment_shader("shaders/text.fs.glsl"),
 			},
 
+			input: InputState::default(),
 			painter: UiPainter::new(),
 
 			widget_tree: WidgetTree::new(),
@@ -43,7 +45,13 @@ impl UiSystem {
 		})
 	}
 
-	pub fn update(&mut self, gfx: &mut gfx::System) {
+	pub fn start_frame(&mut self, input: &mut input::System) {
+		self.input.mouse_position = input.mouse_position_pixels().map(|pos| pos * self.global_scale);
+
+		// TODO(pat.m): calculate hotness path
+	}
+
+	pub fn end_frame(&mut self, gfx: &mut gfx::System) {
 		self.text_rendering.glyph_cache.update_atlas(gfx);
 
 		let _collected_widgets = self.widget_tree.garbage_collect();
@@ -56,4 +64,9 @@ pub struct TextRendering {
 	pub font: fontdue::Font,
 	pub glyph_cache: GlyphCache,
 	pub f_text_shader: gfx::ShaderHandle,
+}
+
+#[derive(Default)]
+pub struct InputState {
+	pub mouse_position: Option<Vec2>,
 }

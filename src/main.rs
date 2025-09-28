@@ -43,6 +43,8 @@ impl App {
 
 impl toybox::App for App {
 	fn present(&mut self, ctx: &mut toybox::Context) {
+		self.ui_system.start_frame(&mut ctx.input);
+
 		let ui_params = ui::Parameters {
 			gfx: &mut ctx.gfx,
 			input: &mut ctx.input,
@@ -85,6 +87,6 @@ impl toybox::App for App {
 			});
 		});
 
-		self.ui_system.update(&mut ctx.gfx);
+		self.ui_system.end_frame(&mut ctx.gfx);
 	}
 }
